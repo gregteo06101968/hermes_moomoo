@@ -3,3 +3,9 @@ __pycache__/
 .DS_Store
 .venv/
 *.log
+.bundled_manifest
+.curator_ledger.jsonl
+.curator_state/
+.locks/
+.usage.json
+.usage.json.lock
