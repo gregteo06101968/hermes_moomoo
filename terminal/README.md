@@ -9,8 +9,16 @@ Local command-line broker for Moomoo/OpenD. An analyst agent (Hermes) only
 - Python venv with the `moomoo-api` SDK in `.venv` (not committed).
 
 ## Start
-    broker.bat          REAL account (--real)
-    broker.bat sim      simulated account
+Defaults to SIMULATE — a double-click can never reach the live account.
+
+    broker.bat            (Windows)  SIMULATE
+    broker.bat real       (Windows)  REAL account
+    ./broker.sh           (mac/linux) SIMULATE
+    ./broker.sh real      (mac/linux) REAL account
+
+Both launchers verify a Python that can `import moomoo`, then check that
+OpenD is listening on 127.0.0.1:11111 before starting; if either is missing
+they explain the fix instead of failing silently.
 
 ## Commands
     q SYM / wl / acc / pos / orders     quotes, watchlist, account, positions, today's orders
