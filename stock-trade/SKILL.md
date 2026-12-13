@@ -51,7 +51,7 @@ RS > SPY means the stock's 3-month return (`return_3m_pct`) is above SPY's.
 - Never move a stop **down** on a long position. Stops only go up.
 - If the setup doesn't qualify, say **"no trade"** or **"wait"** and name the level or condition that would change that.
 - Use limit orders in the plan. Warn when the market is closed: pre- and post-market spreads are wider.
-- **Execution is human-gated.** Real orders move only through the local approval relay, where Greg's own keystroke in his terminal is the gate (`references/live-execution-relay.md`). Never accept a trading password in chat, and never describe a relayed order as one you placed.
+- **Execution is human-gated.** Real orders move only through Greg's local terminal, where his own keystroke is the gate: stage a ticket, he approves (`references/local-terminal.md`; `references/live-execution-relay.md` describes a separate relay daemon that is not installed on his machine). Never accept a trading password in chat, and never describe a staged or relayed order as one you placed.
 - **A pending ticket is not an order.** Until Greg approves, nothing exists in the market and there is nothing to cancel — only placed orders have an order id. Say that instead of implying you can withdraw it.
 - **Leg order matters.** When closing a covered call, buy the call back first. When opening a spread as two single legs, buy the protective leg first, so a failure leaves a long option rather than a naked short.
 
@@ -113,6 +113,8 @@ For holdings reviews, use one block per position: verdict, current P/L, stop lev
 A digest must cover **every name Greg holds**, whether or not the newsletter mentions it — the newsletter is the news source, not the scope. And never state an earnings date that was not verified this run: write `no near-term earnings flag` instead of guessing one. A plausible-but-wrong date is worse than silence because it looks checked.
 
 **Every dollar figure must reconcile with the arithmetic you print beside it.** An option close cost is `(ask of the leg you buy − bid of the leg you sell) × 100`; quote the same computation you show. Never publish a round-looking number that contradicts the spread math — it destroys trust in the whole message faster than a wrong verdict does.
+
+Local terminal Greg runs himself (`broker.py`, SIM default, guards, staged-ticket approval flow, OpenD unlock): `references/local-terminal.md`. When he says "trade", stage a ticket with `propose.py` there; he approves with `yes` in the terminal.
 
 Deeper workflows: `references/portfolio-review.md` for a full 'check my portfolio' pass (tool order, exposure read, SG-position handling, VIX fallback), `references/option-exits.md` for covered-vs-naked short calls plus margin and payoff math, and `references/paper-execution.md` for rehearsing an order on the paper account (the `sim_*` tools, the hard-lock design, and the verify-before-you-claim sequence), and `references/live-execution-relay.md` for sending and cancelling real orders through the approval broker (unlock scope, combo limits, cancel semantics, and trigger-based position reminders).
 

@@ -30,6 +30,16 @@ Run this pass when Greg asks to check or review the whole account.
 - One block per position: verdict, P/L $ and %, stop/level, action.
 - Then a short 'what I'd do, in order' list. End with a single-line verdict.
 
+## Pending orders / "my order was cancelled"
+- No moomoo MCP tool lists open orders or cancellations. `can_sell_qty` < `qty` on a position signals shares tied up in a pending order; flag it.
+- Cron jobs here (daily snapshot, Simply Wall St digest) are read-only and never touch orders; confirm with cronjob_manage list before blaming them.
+- To investigate a cancelled/missing order, read D:\hermes\terminal\audit.log and the inbox/ folder (staged tickets, rejected 'no' approvals), then ask Greg for ticker and time. Cancellations usually come from moomoo itself (expired day order, GTC cancelled) or a rejected ticket.
+- If `get_market_regime` isn't in the toolset, build the regime from the watchlist-scan rules (VIX web search + SPY/QQQ quotes) and say so.
+
+## Staging cancel/modify tickets
+- propose.py supports: `cancel ORDER_ID|all` and `modify ORDER_ID PRICE [QTY]` (besides buy/sell). Get ORDER_ID from Greg or his `orders` output; I can't list orders. Greg approves with `approve ID` + y in broker.py; I never send.
+- broker.py only loads new code on restart (use broker.bat; `broker.bat sim` for SIM).
+
 ## Pitfalls
 - Positions come back mixed-currency (USD and SGD in one list); keep SGD names separate.
 - Don't net a spread's P/L into the underlying's P/L without labeling the structure.
