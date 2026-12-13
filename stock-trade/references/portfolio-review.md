@@ -1,0 +1,35 @@
+# Portfolio review ('check my portfolio')
+
+Run this pass when Greg asks to check or review the whole account.
+
+## Sequence
+1. `get_market_regime()` FIRST — state the regime (bull/neutral/correction/bear) and VIX before anything else.
+2. In parallel: `get_positions()`, `get_account_summary()`, `get_portfolio_risk()`.
+3. `get_technicals(symbol)` for each US underlying held.
+4. Web search each US name's next earnings date; flag anything within 10 days with size and P/L.
+5. Group option legs by underlying before judging them.
+
+## Regime caveats
+- `get_market_regime()` returns `vix: null` — Moomoo has no VIX feed. Fetch VIX by web search ('VIX current level') and cite the latest close; say whether it is at/above 30 (the no-new-bulls gate). Never leave the regime line without a VIX number.
+- The regime is SPY-led. If SPY and QQQ agree but IWM is 'bear', say so — breadth can differ from the index calls.
+
+## Account read (numbers first)
+- total_assets, cash, buying power, risk_status. Flag cash near 0 with margin in use — fully deployed in a correction is the headline risk.
+- Compare `beta_weighted_dollar_delta` against total_assets: a book that is several multiples long in a correction is over-exposed; `playbook.hedge` says 25-50% of beta-weighted delta.
+
+## SG positions
+- `SG.*` codes (e.g. SG.Z74, SG.D05) come back unpriced by the USD risk tool: spot 0, beta null, dollar_delta 0, so beta-weighted delta EXCLUDES them. Report them separately in SGD and say the delta figure omits them; don't fold them in.
+- A negative `cost_price` means cost already recovered — treat as a free/profit position, not a loss.
+
+## Structure recognition
+- Short call + long shares same underlying = covered call.
+- Two legs same expiry, long put below short put = vertical credit spread; compute net credit and max loss (width − credit) and say whether it sits at max loss.
+- Long call far OTM, tiny value, -80% or worse, no near path to strike = write-off candidate; salvage the residual.
+
+## Output
+- One block per position: verdict, P/L $ and %, stop/level, action.
+- Then a short 'what I'd do, in order' list. End with a single-line verdict.
+
+## Pitfalls
+- Positions come back mixed-currency (USD and SGD in one list); keep SGD names separate.
+- Don't net a spread's P/L into the underlying's P/L without labeling the structure.
