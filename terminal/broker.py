@@ -4,7 +4,7 @@ Default is SIMULATE. --real needs a typed confirmation per order and your trade
 password (typed here, never stored). Hermes only recommends; you press the keys.
 
 Guards: buys need stop=; risk <= 2% of assets; VIX>30 blocks buys;
-no naked shorts (sell only what you hold); limit orders only.
+no naked shorts (sell only what you hold; one exception: a fully cash-secured put); limit orders only.
 """
 import sys, cmd, getpass, shlex, os, glob, json
 from moomoo import *
@@ -128,6 +128,32 @@ class Terminal(cmd.Cmd):
     def _assets(self):
         r, d = self.t.accinfo_query(trd_env=ENV, currency=Currency.USD)
         return float(d["total_assets"][0]) if r == RET_OK else None
+
+    def _csp_ok(self, sym, qty, price):
+        """Sell-to-open exception: a US PUT fully secured by cash. Everything else stays blocked.
+        Needs cash >= strike*100*qty and max loss (strike-credit)*100*qty within the risk cap."""
+        import re
+        m = re.match(r"^US\.[A-Z.]+?(\d{6})([CP])(\d+)$", sym)
+        if not m or m.group(2) != "P":
+            return False
+        strike = int(m.group(3)) / 1000.0
+        r, d = self.t.accinfo_query(trd_env=ENV, currency=Currency.USD)
+        if r != RET_OK:
+            return False
+        cash, assets = float(d["cash"][0]), float(d["total_assets"][0])
+        collateral = strike * 100 * qty
+        risk = (strike - price) * 100 * qty
+        cap = assets * RISK_PCT / 100
+        print("Cash-secured put: collateral $%s vs cash $%s; max loss $%s vs cap $%s (%.1f%% of $%.0f)"
+              % (format(collateral, ",.0f"), format(cash, ",.0f"), format(risk, ",.0f"),
+                 format(cap, ",.0f"), RISK_PCT, assets))
+        if cash < collateral:
+            print("CSP blocked: cash does not cover the collateral.")
+            return False
+        if risk <= 0 or risk > cap:
+            print("CSP blocked: max loss outside 0..cap.")
+            return False
+        return True
 
     vix_level = None
 
@@ -319,8 +345,10 @@ class Terminal(cmd.Cmd):
                 return
         else:
             if qty > self._held(sym):
-                print("BLOCKED: sell > held. No naked shorts from this terminal.")
-                return
+                if not self._csp_ok(sym, qty, price):
+                    print("BLOCKED: sell > held. No naked shorts from this terminal.")
+                    print("         (only a fully cash-secured PUT may be sold to open)")
+                    return
         self._card(side, sym, qty, price, mult, kw)
         tif = TimeInForce.GTC if kw.get("gtc") == "1" else TimeInForce.DAY
         if staged:
@@ -513,7 +541,19 @@ class Terminal(cmd.Cmd):
         return ok_all
 
     def do_reject(self, a):
-        "reject [ID|N]  - discard a staged ticket"
+        "reject [ID|N|all]  - discard a staged ticket (all = every staged ticket; live orders untouched)"
+        if a.strip().lower() == "all":
+            t = self._tickets()
+            if not t:
+                print("inbox empty")
+                return
+            os.makedirs(os.path.join(INBOX, "done"), exist_ok=True)
+            for tid, _ in t:
+                os.replace(os.path.join(INBOX, tid + ".json"),
+                           os.path.join(INBOX, "done", tid + ".rejected.json"))
+                self._log("REJECTED " + tid)
+            print("rejected %d staged ticket(s). Live Moomoo orders NOT touched (use: cancel all)." % len(t))
+            return
         a = self._pick(a)
         if not a:
             return
