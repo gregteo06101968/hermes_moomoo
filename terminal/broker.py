@@ -29,11 +29,18 @@ ENV = TrdEnv.REAL if REAL else TrdEnv.SIMULATE
 
 def us(sym):
     s = sym.upper()
-    return s if s.startswith("US.") else "US." + s
+    return s if s.startswith(("US.", "SG.")) else "US." + s
+
+
+def is_sg(code):
+    return code.upper().startswith("SG.")
 
 
 def is_option(code):
-    return len(code.replace("US.", "")) > 8
+    return (not is_sg(code)) and len(code.replace("US.", "")) > 8
+
+
+SG_LOT = 100        # SGX board lot; other sizes are odd lots and are flagged on the card
 
 
 class Terminal(cmd.Cmd):
@@ -45,6 +52,7 @@ class Terminal(cmd.Cmd):
         self.q = OpenQuoteContext(host=HOST, port=PORT)
         self.t = OpenSecTradeContext(filter_trdmarket=TrdMarket.US, host=HOST, port=PORT,
                                      security_firm=FIRM)
+        self._tsg = None                # SG trade context, opened on first SG order
         self.unlocked = False
         import threading
         threading.Thread(target=self._watch, daemon=True).start()
@@ -77,13 +85,40 @@ class Terminal(cmd.Cmd):
     def _flush(self):
         # drop keystrokes typed before the card appeared, so none can answer the prompt
         try:
-            import msvcrt
-            while msvcrt.kbhit():
-                msvcrt.getch()
+            try:
+                import msvcrt
+                while msvcrt.kbhit():
+                    msvcrt.getch()
+            except ImportError:
+                import termios
+                termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
         except Exception:
             pass
 
     # ---------- helpers ----------
+    def _ctx(self, code):
+        """Trade context for a code's market. SG orders need an SG-filtered context."""
+        if is_sg(code):
+            if self._tsg is None:
+                self._tsg = OpenSecTradeContext(filter_trdmarket=TrdMarket.SG, host=HOST,
+                                                port=PORT, security_firm=FIRM)
+            return self._tsg
+        return self.t
+
+    def _all_orders(self):
+        """Order list across US and SG contexts, de-duplicated by order_id."""
+        import pandas as pd
+        frames = []
+        ctxs = [self.t] + ([self._ctx("SG.X")] if ENV == TrdEnv.REAL else [])   # SG has no paper account
+        for c in ctxs:
+            r, d = c.order_list_query(trd_env=ENV)
+            if r != RET_OK:
+                print("ERROR:", d)
+                return None
+            frames.append(d)
+        d = pd.concat(frames, ignore_index=True)
+        return d.drop_duplicates(subset="order_id").reset_index(drop=True)
+
     def _ok(self, ret, data):
         if ret != RET_OK:
             print("ERROR:", data)
@@ -115,7 +150,7 @@ class Terminal(cmd.Cmd):
             return False
 
     def _held(self, code):
-        r, d = self.t.position_list_query(code=code, trd_env=ENV)
+        r, d = self._ctx(code).position_list_query(code=code, trd_env=ENV)
         if r == RET_OK and len(d):
             return float(d["can_sell_qty"][0])
         return 0.0
@@ -157,8 +192,8 @@ class Terminal(cmd.Cmd):
 
     def do_orders(self, a):
         "orders  - today's orders"
-        r, d = self.t.order_list_query(trd_env=ENV)
-        if self._ok(r, d):
+        d = self._all_orders()
+        if d is not None:
             print(d[["order_id", "code", "trd_side", "qty", "price", "order_status"]]
                   .to_string(index=False) if len(d) else "no orders")
 
@@ -189,12 +224,28 @@ class Terminal(cmd.Cmd):
                      "option_open_interest"]].to_string(index=False))
 
     # ---------- trading ----------
-    def _unlock(self):
-        # GUI OpenD blocks unlock_trade() from scripts. Unlock in the OpenD window
-        # (top-right Unlock button); this terminal never sees the password.
-        if REAL and not self.unlocked:
-            print("Reminder: trading must be unlocked in the OpenD window (Unlock, top-right).")
-            self.unlocked = True
+    _unlocked_ctx = None
+
+    def _unlock(self, ctx=None):
+        """REAL only. Command-line OpenD allows unlock_trade() from the SDK, and the unlock
+        belongs to this trade context, so it is done here. The password is typed at a
+        getpass prompt, kept only in a local variable, never stored or logged.
+        (GUI OpenD blocks this call: unlock in its window with the Unlock button instead.)"""
+        if not REAL:
+            return True
+        ctx = ctx or self.t
+        if self._unlocked_ctx is None:
+            self._unlocked_ctx = set()
+        if id(ctx) in self._unlocked_ctx:
+            return True
+        pwd = getpass.getpass("  Moomoo trade password (hidden, not stored): ")
+        r, d = ctx.unlock_trade(pwd)
+        pwd = None
+        if r != RET_OK:
+            print("UNLOCK FAILED:", d)
+            return False
+        self._unlocked_ctx.add(id(ctx))
+        print("  trading unlocked for this session")
         return True
 
     def _card(self, side, sym, qty, price, mult, kw):
@@ -203,25 +254,31 @@ class Terminal(cmd.Cmd):
         r, s = self.q.get_market_snapshot([sym])
         last = float(s["last_price"][0]) if r == RET_OK else None
         held = cost = None
-        r2, p = self.t.position_list_query(code=sym, trd_env=ENV)
+        r2, p = self._ctx(sym).position_list_query(code=sym, trd_env=ENV)
         if r2 == RET_OK and len(p):
             held, cost = float(p["qty"][0]), float(p["cost_price"][0])
+            if last is None and is_sg(sym):          # no SG quote right via API: use position price
+                last = float(p["nominal_price"][0])
+                print("  (SG quotes unavailable via API; 'last' is the position's price)")
+        cur = "S$" if is_sg(sym) else "$"
         unit = "contracts" if mult == 100 else "shares"
         print("\n" + "=" * 50)
         print("  " + (R + B + "REAL MONEY" if REAL else Y + "SIMULATE") + X)
         print("  %s%s%s  %g %s of %s" % (col + B, side, X, qty, unit, sym.replace("US.", "")))
-        line = "  Limit  $%.2f" % price
+        if is_sg(sym) and qty % SG_LOT:
+            print("  " + Y + "ODD LOT: %g is not a multiple of %d; may fill slowly or be rejected" % (qty, SG_LOT) + X)
+        line = "  Limit  %s%.2f" % (cur, price)
         if last:
-            line += "   (last $%.2f, %+.1f%% from market)" % (last, (price / last - 1) * 100)
+            line += "   (last %s%.2f, %+.1f%% from market)" % (cur, last, (price / last - 1) * 100)
             if (side == "SELL" and price > last * 1.03) or (side == "BUY" and price < last * 0.97):
                 line += "\n         " + Y + "-> won't fill unless price moves to your limit" + X
         print(line)
-        print("  Value  $%s" % format(price * qty * mult, ",.2f"))
+        print("  Value  %s%s" % (cur, format(price * qty * mult, ",.2f")))
         if side == "SELL" and held is not None:
             print("  Position  %g -> %g %s" % (held, held - qty, unit))
             if cost:
                 pl = (price - cost) * qty * mult
-                print("  Realized P/L if filled  %s$%+.2f%s  (cost $%.2f)" % (G if pl >= 0 else R, pl, X, cost))
+                print("  Realized P/L if filled  %s%s%+.2f%s  (cost %s%.2f)" % (G if pl >= 0 else R, cur, pl, X, cur, cost))
         if side == "BUY":
             if held:
                 print("  Position  %g -> %g %s" % (held, held + qty, unit))
@@ -240,14 +297,11 @@ class Terminal(cmd.Cmd):
             print("usage: %s SYM QTY LIMIT_PRICE [stop=PRICE]" % side.lower())
             return
         mult = 100 if is_option(sym) else 1
+        if is_sg(sym) and side == "BUY":
+            print("BLOCKED: SG buys are not supported here (no SG quotes/risk sizing). Sells and cancels only.")
+            return
         if side == "BUY":
-            vix = self._vix()
-            if vix is None:
-                print("BLOCKED: set VIX first (vix 23.25). Buys are gated on VIX <= 30.")
-                return
-            if vix > VIX_MAX:
-                print("BLOCKED: VIX %.2f > %d, no new bullish positions." % (vix, VIX_MAX))
-                return
+            # VIX gate removed at Greg's request (was: block buys when VIX unset or > VIX_MAX).
             assets = self._assets()
             if assets is None:
                 return
@@ -278,9 +332,9 @@ class Terminal(cmd.Cmd):
         if not ok:
             print("NOT sent.")
             return False
-        if not self._unlock():
+        if not self._unlock(self._ctx(sym)):
             return False
-        r, d = self.t.place_order(price=price, qty=qty, code=sym,
+        r, d = self._ctx(sym).place_order(price=price, qty=qty, code=sym,
                                   trd_side=TrdSide.BUY if side == "BUY" else TrdSide.SELL,
                                   order_type=OrderType.NORMAL, trd_env=ENV,
                                   time_in_force=tif)
@@ -318,6 +372,9 @@ class Terminal(cmd.Cmd):
             for i, (tid, j) in enumerate(t, 1):
                 print(" %d) %s  %s" % (i, tid, j["cmd"]))
             a = input("Which ticket (number)? ").strip()
+            for w in ("approve", "reject"):          # tolerate 'approve 1' typed at this prompt
+                if a.lower().startswith(w + " "):
+                    a = a[len(w):].strip()
         if a.isdigit() and 1 <= int(a) <= len(t):
             return t[int(a) - 1][0]
         if any(tid == a for tid, _ in t):
@@ -343,7 +400,36 @@ class Terminal(cmd.Cmd):
             print(" %d) %s  %s   | %s  (staged %s)" % (i, tid, j["cmd"], j.get("note", ""), j["ts"]))
 
     def do_approve(self, a):
-        "approve [ID|N]  - review a staged ticket; y sends it to Moomoo, anything else keeps it"
+        "approve [ID|N ...]  - review staged tickets one by one (e.g. approve 1 2 3); y sends each, anything else keeps it"
+        import time
+        if not a.strip():
+            t = self._tickets()
+            if len(t) > 1:                     # bare 'approve' / Enter: list, then accept one OR several numbers
+                for i, (tid, j) in enumerate(t, 1):
+                    print(" %d) %s  %s" % (i, tid, j["cmd"]))
+                a = input("Which ticket(s)? (e.g. 1 or 1 2 3): ").strip()
+                if a.lower().startswith(("approve ", "reject ")):
+                    a = a.split(None, 1)[1]
+        parts = a.split()
+        if len(parts) > 1:
+            # resolve every number/ID against the CURRENT list first (numbers shift as tickets leave)
+            ids = []
+            for x in parts:
+                tid = self._pick(x)
+                if not tid:
+                    print("stopped: nothing approved from this batch")
+                    return
+                if tid not in ids:
+                    ids.append(tid)
+            for n, tid in enumerate(ids):
+                if n:
+                    time.sleep(6)       # broker rate guard refuses orders < 5s apart
+                print("\n--- ticket %d of %d ---" % (n + 1, len(ids)))
+                self._approve_one(tid)
+            return
+        self._approve_one(a)
+
+    def _approve_one(self, a):
         import time
         a = self._pick(a)
         if not a:
@@ -368,8 +454,8 @@ class Terminal(cmd.Cmd):
                   % (a.strip(), a.strip()))
 
     def _working(self):
-        r, d = self.t.order_list_query(trd_env=ENV)
-        if not self._ok(r, d):
+        d = self._all_orders()
+        if d is None:
             return None
         done = ("FILLED_ALL", "CANCELLED_ALL", "CANCELLED_PART", "FAILED", "DELETED", "DISABLED")
         return d[~d["order_status"].isin(done)].reset_index(drop=True)
@@ -407,16 +493,17 @@ class Terminal(cmd.Cmd):
         if input("  %s %d order(s)? [y/N]: " % (kind.capitalize(), len(rows))).strip().lower() not in ("y", "yes"):
             print("NOT sent.")
             return False
-        if not self._unlock():
-            return False
+        for code in set(rows["code"]):
+            if not self._unlock(self._ctx(code)):
+                return False
         ok_all = True
         for _, row in rows.iterrows():
             oid = row["order_id"]
             if kind == "cancel":
-                r, d = self.t.modify_order(ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=ENV)
+                r, d = self._ctx(row["code"]).modify_order(ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=ENV)
                 msg = "CANCEL %s %s" % (ENV, oid)
             else:
-                r, d = self.t.modify_order(ModifyOrderOp.NORMAL, oid, q, price, trd_env=ENV)
+                r, d = self._ctx(row["code"]).modify_order(ModifyOrderOp.NORMAL, oid, q, price, trd_env=ENV)
                 msg = "MODIFY %s %s price=%.2f qty=%g" % (ENV, oid, price, q)
             if self._ok(r, d):
                 self._log(msg)
@@ -447,8 +534,8 @@ class Terminal(cmd.Cmd):
 
     def do_cancel(self, a):
         "cancel [ORDER_ID|N]  - list working orders and cancel one"
-        r, d = self.t.order_list_query(trd_env=ENV)
-        if not self._ok(r, d):
+        d = self._all_orders()
+        if d is None:
             return
         done = ("FILLED_ALL", "CANCELLED_ALL", "CANCELLED_PART", "FAILED", "DELETED", "DISABLED")
         w = d[~d["order_status"].isin(done)].reset_index(drop=True)
@@ -463,8 +550,9 @@ class Terminal(cmd.Cmd):
             if input("  Cancel ALL %d working orders? [y/N]: " % len(w)).strip().lower() not in ("y", "yes"):
                 print("kept")
                 return
-            for oid in w["order_id"]:
-                r, d = self.t.modify_order(ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=ENV)
+            for _, row in w.iterrows():
+                oid = row["order_id"]
+                r, d = self._ctx(row["code"]).modify_order(ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=ENV)
                 if self._ok(r, d):
                     self._log("CANCEL %s %s" % (ENV, oid))
                     print("cancel sent", oid)
@@ -477,10 +565,14 @@ class Terminal(cmd.Cmd):
             if not a:
                 return
         oid = w["order_id"][int(a) - 1] if a.isdigit() and 1 <= int(a) <= len(w) else a
+        m = w[w["order_id"] == oid]
+        if not len(m):
+            print("no such working order")
+            return
         if input("  Cancel order %s? [y/N]: " % oid).strip().lower() not in ("y", "yes"):
             print("kept")
             return
-        r, d = self.t.modify_order(ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=ENV)
+        r, d = self._ctx(m["code"].iloc[0]).modify_order(ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=ENV)
         if self._ok(r, d):
             self._log("CANCEL %s %s" % (ENV, oid))
             print("cancel sent")
@@ -489,6 +581,8 @@ class Terminal(cmd.Cmd):
         "exit"
         self.q.close()
         self.t.close()
+        if self._tsg is not None:
+            self._tsg.close()
         return True
     do_quit = do_EOF = do_exit
 

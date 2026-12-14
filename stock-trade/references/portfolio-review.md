@@ -31,7 +31,7 @@ Run this pass when Greg asks to check or review the whole account.
 - Then a short 'what I'd do, in order' list. End with a single-line verdict.
 
 ## Pending orders / "my order was cancelled"
-- No moomoo MCP tool lists open orders or cancellations. `can_sell_qty` < `qty` on a position signals shares tied up in a pending order; flag it.
+- No moomoo MCP tool lists open orders or cancellations, but a read-only SDK `order_list_query` (REAL env, US and SG filtered contexts, de-duplicated by order_id) does; use it to state the live book before and after any cancel. `can_sell_qty` < `qty` on a position signals shares tied up in a pending order; flag it.
 - Cron jobs here (daily snapshot, Simply Wall St digest) are read-only and never touch orders; confirm with cronjob_manage list before blaming them.
 - To investigate a cancelled/missing order, read D:\hermes\terminal\audit.log and the inbox/ folder (staged tickets, rejected 'no' approvals), then ask Greg for ticker and time. Cancellations usually come from moomoo itself (expired day order, GTC cancelled) or a rejected ticket.
 - If `get_market_regime` isn't in the toolset, build the regime from the watchlist-scan rules (VIX web search + SPY/QQQ quotes) and say so. Likewise if `get_portfolio_risk` is missing, skip beta-weighted delta and report concentration (% of total_assets per holding, SGD names implied from `market_val`) plus cash/margin/risk_status from `get_account_summary`.
