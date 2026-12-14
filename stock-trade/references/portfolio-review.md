@@ -34,10 +34,13 @@ Run this pass when Greg asks to check or review the whole account.
 - No moomoo MCP tool lists open orders or cancellations. `can_sell_qty` < `qty` on a position signals shares tied up in a pending order; flag it.
 - Cron jobs here (daily snapshot, Simply Wall St digest) are read-only and never touch orders; confirm with cronjob_manage list before blaming them.
 - To investigate a cancelled/missing order, read D:\hermes\terminal\audit.log and the inbox/ folder (staged tickets, rejected 'no' approvals), then ask Greg for ticker and time. Cancellations usually come from moomoo itself (expired day order, GTC cancelled) or a rejected ticket.
-- If `get_market_regime` isn't in the toolset, build the regime from the watchlist-scan rules (VIX web search + SPY/QQQ quotes) and say so.
+- If `get_market_regime` isn't in the toolset, build the regime from the watchlist-scan rules (VIX web search + SPY/QQQ quotes) and say so. Likewise if `get_portfolio_risk` is missing, skip beta-weighted delta and report concentration (% of total_assets per holding, SGD names implied from `market_val`) plus cash/margin/risk_status from `get_account_summary`.
+- Earnings searches often return only estimates; label them "estimate", and say "unverified" when no date is found rather than guessing.
 
 ## Staging cancel/modify tickets
 - propose.py supports: `cancel ORDER_ID|all` and `modify ORDER_ID PRICE [QTY]` (besides buy/sell). Get ORDER_ID from Greg or his `orders` output; I can't list orders. Greg approves with `approve ID` + y in broker.py; I never send.
+- **Closing an option leg:** get live bid/ask with `get_option_quotes(option_codes=["US.GOOGL270115C355000"])`, then `propose.py sell <option code> QTY LIMIT --note "..."` with the limit at/near mid (inside bid-ask). State proceeds and realized loss from the same numbers (qty × 100 × limit; cost from `cost_price`). A closing trade adds no risk.
+- **"Cancel all" is ambiguous:** it can mean discard staged tickets (nothing sent, just unapproved files in inbox/) or a `cancel all` ticket for live Moomoo orders. Ask which before staging. Warn that a live `cancel all` also pulls any just-approved resting orders (e.g. a staged closing sell), so sequence it deliberately.
 - broker.py only loads new code on restart (use broker.bat; `broker.bat sim` for SIM).
 
 ## Pitfalls
