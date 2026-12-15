@@ -40,7 +40,7 @@ Most options P/L is decided by **management**: taking profits on time, rolling b
    - Single short leg: `find_rolls(short_code)`
    - Vertical spread: `find_rolls(short_code, long_code)`
    - Use `roll_credit_mid` and `roll_credit_natural`, and only propose rolls with `roll_credit_mid` ≥ 0. Where a roll exists, also show the cost to close (`current.cost_to_close_mid` / `cost_to_close_natural`) so Greg can compare.
-5. **Check exposure for the whole book.** If account tools are enabled, run `get_portfolio_risk()`: total beta-weighted delta and net theta. Flag it if the delta is far from what the regime playbook suggests (for example, large long delta in a correction or bear regime).
+5. **Check exposure for the whole book.** If account tools are enabled, run `get_portfolio_risk()`: total beta-weighted delta and net theta. Flag it if the book is heavily concentrated or the net delta is larger than Greg can accept losing on a 10% drop. The regime label is context only and does not gate.
 6. **Earnings sweep:** any strategy flagged `EARNINGS ... before short expiry` should be closed or rolled past the date before the report, unless Greg chooses to hold.
 
 ## Output format

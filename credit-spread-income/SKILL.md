@@ -1,7 +1,7 @@
 ---
 name: credit-spread-income
 description: Find, size and manage vertical credit spreads (bull put / bear call) on US stocks and ETFs using live Moomoo data. Use when Greg wants to sell premium, collect income, open a put credit spread or call credit spread, or review open spreads.
-version: 1.4.0
+version: 1.5.0
 metadata:
   hermes:
     tags: [trading, options, credit-spread, premium, moomoo]
@@ -45,6 +45,17 @@ Greg sometimes sells credit spreads to collect premium. Risk is defined: max los
 - **One structure at a time for a small account (<$10k):** master one of bull put, bear call or iron condor. He starts with the bull put. Defined risk only. Greg's refinement: the structure follows the trend. Treat "one structure" as one family (credit spreads) with the direction chosen from the chart. Bear calls go on bounces to resistance in a downtrend, not at oversold lows near support (RSI < 35, price close to `support_20d`). Bull puts go on pullbacks to support in an uptrend. A clean downtrend means price < 50d < 200d.
 - **Underlyings:** SPY and QQQ backtested profitable over 5 years (perpetual re-entry, exit 21 DTE). A fundamentally strong stock (GOOGL) too. **TLT lost** over the same period, so don't assume bond or non-correlated ETFs suit bull puts without a backtest. We have no backtester, so this is unverified.
 - Timing entries around support can improve on the perpetual-entry results he shows.
+
+## Extra notes 3 (Options With Davis "Math of Winning" video; tastytrade studies, unverified)
+
+- **Theory vs practical win rate:** the chain POP is theoretical. At 45+ DTE the realized move is smaller than the expected move, so the actual win rate is higher. His examples held to expiry: 20Δ put spread 81% theory vs ~90% actual; 16Δ strangle 68–69% vs 84% (his live last 100 trades: 77%). SPY 16Δ study: expected move $16.57 vs realized $10.81. QQQ and IWM show the same. Under 45 DTE the two are about equal, so there POP is roughly right. Treat the scanner's `pop_approx_pct` as a floor at 45+ DTE, never as proof of edge. We have no backtester, so this is unverified.
+- **POP alone is meaningless.** Profit depends on expectancy: `win% × avg win − loss% × avg loss`. His example: 77% × $269 − 23% × ~$203 ≈ +$160 per trade. The transcript prints the average loss as "$23" (garbled); $203 is back-solved from his $160.44 result. Chain win rate with a thin credit often gives negative expectancy.
+- **Max risk/reward matters less than average P/L,** because we exit at 21 DTE or 50% profit and rarely realize the max profit or max loss. Track realized average win and average loss, not the chain's max numbers.
+- **High win rate is for psychology** (shorter losing streaks, easier to keep trading), not proof of profit. A 50% win-rate debit spread is much harder to stick with.
+- **Losing streaks are normal.** In 100 trades at a 70% win rate: 4 losses in a row ~55%, 5 ~21%, 6 ~7%. At 50%, 7 in a row ~52%. His own 77% strategy had 6 in a row. At our 2% cap, six full max losses in a row is ~12% of the account (~$1,320): size so that is survivable.
+- **Judge over 100+ trades, not 10–20.** Before 100 trades, don't change the rules because of a bad run. Keep a trade log (entry, credit, exit, P/L) and compute expectancy after 100.
+- **Sizing is two numbers:** risk per trade (our 2%) and total capital at risk at once (our 50% allocation cap). Never use the whole account.
+- **Selling vs buying:** both can be profitable, but credit spreads need fewer nerves than debit spreads at the same profit. Not a reason to loosen our per-trade cap.
 
 ## Market regime (check first)
 

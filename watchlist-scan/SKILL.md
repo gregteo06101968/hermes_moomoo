@@ -16,7 +16,7 @@ Greg's watchlist is his Moomoo 'US' group, 53 names excluding ETFs/indices (the 
 
 ## Step 1 — Market regime
 
-There is no `get_market_regime` tool (the system prompt names one); this step IS the regime check. Don't search for it. Quotes carry `update_time`: if it is the prior session's close (weekend/pre-open), label the header "as of <date> close".
+Call `get_market_regime` first (it exists as a deferred moomoo tool, empty arguments; use `tool_search` if not listed). It returns SPY/QQQ/IWM trend, RSI, regime label and a playbook (bias, new_bullish_size, favour/avoid) but `vix` is null, so still web-search VIX and apply the VIX rules below. If a session's tool list lacks it, fall back to this manual step. Quotes carry `update_time`: if it is the prior session's close (weekend/pre-open), label the header "as of <date> close".
 
 1. **VIX:** web search `VIX CBOE current level <month year>`. Do NOT use `get_quotes` for VIX — `"VIX"`, `"US.VIX"`, `"US..VIX"` and `".VIX"` return zeros or error out, even though `.VIX` sits in Greg's Moomoo group (OpenD answers "US stock indices are not supported"). Record the level and direction (rising/falling intraday). If the web result is only a prior close, say so and offer Greg the chance to confirm the number from his app.
 2. **Index quotes:** `get_quotes` for `["SPY", "QQQ"]` — price, change%, 52-week range.
@@ -25,7 +25,7 @@ There is no `get_market_regime` tool (the system prompt names one); this step IS
    - VIX 18-24 AND SPY within 10% of 52w high: NEUTRAL
    - VIX 24-30 OR SPY 10-20% below 52w high: CORRECTION
    - VIX > 30 OR SPY > 20% below 52w high: BEAR
-   - **Borderline:** When SPY and QQQ diverge across a boundary (e.g. SPY -9.8% = NEUTRAL but QQQ -16% = CORRECTION), call it "NEUTRAL (borderline CORRECTION)" and note which direction the tension points. Use the more conservative regime for position sizing.
+   - **Borderline:** When SPY and QQQ diverge across a boundary (e.g. SPY -9.8% = NEUTRAL but QQQ -16% = CORRECTION), call it "NEUTRAL (borderline CORRECTION)" and note which direction the tension points. The label is context only; it does not resize trades.
 4. If VIX > 30: stop. No new bullish positions. Hedges, trims, bear spreads, closing trades only.
 
 ## Step 2 — Batch quotes
@@ -129,6 +129,8 @@ Output: append a "BEAR CALL CANDIDATES" section after the standard tiered playbo
 - **Reading Greg's Moomoo watchlist:** the MCP tools can't; use OpenD via the Python SDK (`references/opend-watchlist.md`). Diff it against the list above when he asks to sync.
 - **News overlay (Simply Wall St digest / any headline source):** read mail with himalaya (`envelope search "from:@simplywall.st date:7d.."`, then `message read <id>`). For each ticker show email-date price vs live price, then decide from the chart first. News never upgrades a tier: a governance/regulatory headline on a downtrend name is a reason to avoid longs, and a move already made since the email means the news is priced in. Scope is the whole watchlist, not just names mentioned. Any scheduled digest (cron, Telegram) must follow stock-trade's short-form message rules (verdict word first, ~8 lines, no markdown, every held name covered, unverified earnings dates omitted), so write those limits into the cron prompt rather than a looser line budget. Newsletter fair-value fields are often blank; say so rather than inventing valuation.
 - **"What's my portfolio":** `get_positions` + `get_account_summary` in the same turn (real account); see stock-trade `references/portfolio-review.md`. Positions can mix currencies (SG names are SGD): derive the USD value from account `market_val` minus the USD legs and say it is implied, not fetched. Flag concentration (any holding >25%), zero cash, and near-worthless OTM calls.
+- **Moomoo tool argument names (wrong names are rejected, nothing runs):** `get_quotes(symbols=[...])`, `get_technicals(symbol=str)`, `get_option_quotes(option_codes=[...])`, `get_option_context(symbols=[...])` (returns iv_rank, expected_move_30d, earnings history; `next_earnings` can be null, so say the date is unknown and web search it), `scan_credit_spreads(symbols, direction, dte_min, dte_max, width, ...)`.
+- **Empty scanner output (count 0, no errors) when the US market is closed** usually means stale/zero-bid chains plus the 25%-of-width and leg-spread filters: report 'no candidates', don't invent one, and offer a re-scan at the open (22:30 SGT) with loosened filters.
 - **`mcp__tool_call` takes exactly 1 entry for local (mcp__moomoo__*) tools.** Sending multiple entries is rejected outright — nothing executes. Technicals for N names = N separate tool_call invocations issued in the same turn (one entry each).
 - **Weekly trend requests ("last week"):** get_technicals has no 1-week return. Call `get_price_history` (days=12, interval DAY) per symbol, same parallel pattern, and compute Friday close vs prior Friday close. Add a 1w% column to the table. Counts against the Moomoo historical quota.
 - **Bearish-ask ranking:** when Greg asks "best to short / sell calls", run the bear call overlay over ALL watchlist names (fetch technicals for any not yet scanned), then check the next earnings date and ex-dividend date by web search for the top 2-3 before naming them. Check `get_account_summary` so contract size is judged against the real account.

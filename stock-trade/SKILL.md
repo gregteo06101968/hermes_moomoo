@@ -1,7 +1,7 @@
 ---
 name: stock-trade
 description: Plan, size and manage ordinary US stock/ETF buys and sells using live Moomoo data — entry, stop-loss, targets, position size, and when to sell or trim. Use when Greg asks whether to buy or sell a stock, for an entry or exit plan, position sizing, or a review of his share holdings.
-version: 1.1.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [trading, stocks, equities, position-sizing, moomoo]
@@ -28,17 +28,11 @@ This skill covers plain share trades on US stocks and ETFs. It turns "should I b
 
 R = the risk per share at entry (entry − initial stop).
 
-## Market regime (check first)
+## Market regime (context only, no gating)
 
-Call `get_market_regime()` before anything else. Multiply buy size by `playbook.new_bullish_size`.
+Call `get_market_regime()` first and state the label, but **the regime does not gate direction or size** (Greg's change, from the Davis crash video: keep trading through crashes, lean on the setup and the risk rules). Do not multiply size by `playbook.new_bullish_size`. The only market overlay is VIX ≥ 30: no new buys; sells, trims and hedges stay allowed.
 
-| Regime | Buying | Selling / holdings |
-|---|---|---|
-| bull | Normal rules | Normal |
-| neutral | Pullback buys only, no breakouts. Size × 0.75 | Normal |
-| correction | Only leaders (above their 200-day, RS > SPY) at support. Size × 0.5 | Tighten trailing stops to the 20-day SMA or 2 × ATR. Trim broken names first. |
-| bear | **No new buys** (0.25 size only with an explicit long-term thesis) | Trim to the regime's hedge target. Hand off to `bearish-hedge`. |
-| VIX ≥ 30 overlay | No new buys | Sells, trims and hedges allowed |
+In a correction or bear regime, still apply the setup rules: below the 200-day or a downtrend is not a buy without a thesis (half size, tighter stop), and trim broken names first. Index ETFs (SPY/QQQ) are the default underlyings; single stocks need a clear setup.
 
 RS > SPY means the stock's 3-month return (`return_3m_pct`) is above SPY's.
 
@@ -55,7 +49,7 @@ RS > SPY means the stock's 3-month return (`return_3m_pct`) is above SPY's.
 
 1. **Pre-flight**
    - Call `get_market_state([symbol])`.
-   - `get_market_regime()`. Apply the Market regime table above. If it says no new trades of this type, stop and point to the right skill.
+   - `get_market_regime()`. State the label for context only; it does not gate or resize the trade. Check the VIX ≥ 30 overlay.
    - Call `get_quotes([symbol])` for price, bid/ask, P/E, market cap and dividend yield.
    - **Earnings:** search the web for the next date. Apply the earnings rule above.
    - **News check:** run a quick web search for the last 7 days of news. Look for guidance cuts, an offering or dilution, legal issues or an acquisition.

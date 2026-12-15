@@ -1,7 +1,7 @@
 ---
 name: bearish-hedge
 description: Protect the portfolio and profit from falling markets using live Moomoo data — SPY/QQQ put hedges sized to beta-weighted delta, collars, bear put debit spreads, bear call spreads, and trimming/raising cash. Use when the market is in correction or bear regime, VIX is high, Greg asks how to hedge, protect gains, short the market, or what to do in a sell-off.
-version: 1.2.0
+version: 1.3.0
 metadata:
   hermes:
     tags: [trading, options, hedging, bearish, puts, moomoo]
@@ -21,20 +21,20 @@ In a falling market the job is to **keep losses small first and profit second**.
 
 | Rule | Value |
 |---|---|
-| Hedge size by regime | neutral 10–25%, correction 25–50%, bear 50–100% of beta-weighted delta |
+| Hedge size | Greg's call, default 25–50% of beta-weighted delta. The regime label does not set it (no regime gating) |
 | Hedge instrument | SPY puts (QQQ if the portfolio is tech-heavy, i.e. QQQ-beta > SPY-beta) |
 | Hedge expiry | 60–120 DTE; roll at 30 DTE |
 | Hedge budget | ≤ 2% of account per quarter on put premium |
 | Bear put debit spread | long put delta 0.40–0.60, width $10 (SPY/QQQ) or $5 (stocks), 30–90 DTE, debit ≤ 50% of width |
 | Bear put max loss | ≤ 1.5% of account per spread position |
-| Bear call spread | short delta 0.15–0.30, 25–50 DTE, credit ≥ 25% of width (same rules as `credit-spread-income`) |
+| Bear call spread | short delta 0.15–0.30, 40–60 DTE (sweet spot 45–60), credit ≥ 25% of width (same rules as `credit-spread-income`) |
 | Take profit (bearish trades) | debit spreads at +75% of max profit; credit spreads at 50% |
 | Stop (debit spread) | −50% of debit, or SPY reclaims its 50-day SMA |
 | Lift hedges | regime back to neutral/bull **and** SPY closes above its 50-day for 3 days |
 
 ## Hard rules
 
-- **Call `get_market_regime` first.** The regime sets the hedge %, and its `playbook` lists what to favour and avoid.
+- **Call `get_market_regime` first** and state the label. It is context only: it does not gate direction or size. The hedge % is Greg's call (default 25–50%).
 - **Never quote a price, Greek or delta you did not fetch this session.**
 - **Recommend only.** Greg executes.
 - **A hedge is insurance, not a trade.** Judge it on whether it protects the portfolio, not on whether it makes money. Say so when a hedge expires worthless in a rally: that is the cost of protection.
@@ -43,12 +43,12 @@ In a falling market the job is to **keep losses small first and profit second**.
 
 ## Procedure: hedge the portfolio
 
-1. `get_market_regime()`. Record the regime, VIX and the playbook's hedge %.
+1. `get_market_regime()`. Record the regime and VIX for context.
 2. `get_portfolio_risk()`. Read `beta_weighted_spy_shares` and `hedge_table`.
    - If `beta_weighted_spy_shares` ≤ 0, the portfolio is already net short or flat. **No hedge needed.** Say so.
    - Note `beta_assumed_1_for`. Those betas are estimates.
    - If the call errors on quote permissions for a non-US holding (e.g. SG stocks), say so and size from `get_positions` manually: US share/option deltas × price, ignoring the SGD holding.
-3. **Decide the hedge %** from the regime row in the rules table. Lean to the high end if `breadth` is "narrow", or if VIX is rising from below 20.
+3. **Decide the hedge %** with Greg (default 25–50%). Lean to the high end if `breadth` is "narrow", or if VIX is rising from below 20.
 4. **Check the price of protection:** `get_option_context(["SPY"])`. IV rank < 30 means puts are cheap, so buy outright puts. IV rank ≥ 50 means use put spreads, even if VIX is under 20.
 5. **Choose the instrument:**
    - **VIX < 20: SPY puts, delta 0.30–0.40, 60–120 DTE.** Cheap protection.
@@ -78,7 +78,7 @@ Use this for a stock Greg wants to keep through a drawdown, especially one with 
 1. `get_technicals(symbol)`. Look for: trend down, price below the 50-day, RSI not already below 30 (don't short into oversold).
 2. `scan_debit_spreads([symbol], "BEAR_PUT", ...)` with the rules above.
 3. Prefer `reward_risk` ≥ 1.0 and `move_to_breakeven_pct` within about 1 ATR (`atr14_pct`).
-4. Size: spreads = floor((account × 1.5%) ÷ `max_loss`). In a bear regime, size up to 1.5×. In a VIX ≥ 30 overlay, halve it.
+4. Size: spreads = floor((account × 1.5%) ÷ `max_loss`). No regime size-up. In a VIX ≥ 30 overlay, halve it.
 5. Set the targets: 75% of max profit, or the short strike reached. Stop at −50% of debit or a reclaim of the 50-day.
 
 **Bear call credit spread.** Use for a neutral-to-bearish view, selling rich premium above resistance. Follow the `credit-spread-income` skill with `direction="BEAR_CALL"`, placing the short strike above `resistance_20d` or the 50-day SMA, whichever is higher.
@@ -91,8 +91,8 @@ Use this for a stock Greg wants to keep through a drawdown, especially one with 
    2. highest beta (from `get_portfolio_risk`)
    3. largest unrealised losses with no thesis
    4. over-weight positions (> 15% of account)
-3. Suggest a trim plan that takes beta-weighted delta down to the regime's target. Give share counts.
-4. **Long calls in a bear regime:** recommend closing or rolling down and out any long call with delta < 0.50 or DTE < 90. Follow `long-call-entry`'s review steps.
+3. Suggest a trim plan that takes beta-weighted delta down to the target Greg picks. Give share counts.
+4. **Long calls that break the entry rules:** recommend closing or rolling down and out any long call with delta < 0.50 or DTE < 90. Follow `long-call-entry`'s review steps.
 
 ## Output format: hedge
 
