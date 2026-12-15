@@ -25,7 +25,6 @@ This skill covers plain share trades on US stocks and ETFs. It turns "should I b
 | Don't chase | no new buys with RSI(14) > 75 or > 15% above the 50-day |
 | VIX ≥ 30 | No new bullish positions (see Market regime). Closing, trimming and hedging are always allowed |
 | Earnings | no new full-size buys within 5 trading days before earnings; half size at most |
-| Time zone | Greg trades US markets from Singapore (UTC+8). Give every market time in SGT alongside ET: open 09:30 ET = 22:30 SGT (winter/EST) or 21:30 SGT (summer/EDT); close 16:00 ET = 05:00 / 04:00 SGT; after-close earnings roughly 1h later. SGT = ET+13 in EST, ET+12 in EDT. Verify with a date tool, never mental math |
 
 R = the risk per share at entry (entry − initial stop).
 
@@ -51,9 +50,6 @@ RS > SPY means the stock's 3-month return (`return_3m_pct`) is above SPY's.
 - Never move a stop **down** on a long position. Stops only go up.
 - If the setup doesn't qualify, say **"no trade"** or **"wait"** and name the level or condition that would change that.
 - Use limit orders in the plan. Warn when the market is closed: pre- and post-market spreads are wider.
-- **Execution is human-gated.** Real orders move only through Greg's local terminal, where his own keystroke is the gate: stage a ticket, he approves (`references/local-terminal.md`; `references/live-execution-relay.md` describes a separate relay daemon that is not installed on his machine). Never accept a trading password in chat, and never describe a staged or relayed order as one you placed.
-- **A pending ticket is not an order.** Until Greg approves, nothing exists in the market and there is nothing to cancel — only placed orders have an order id. Say that instead of implying you can withdraw it.
-- **Leg order matters.** When closing a covered call, buy the call back first. When opening a spread as two single legs, buy the protective leg first, so a failure leaves a long option rather than a naked short.
 
 ## Procedure: buy
 
@@ -86,9 +82,8 @@ RS > SPY means the stock's 3-month return (`return_3m_pct`) is above SPY's.
    - **TRIM (target or over-weight):** the gain has reached +2R or +3R, or the position is over 15% of the account. Say how many shares to trim.
    - **TRIM / TIGHTEN (overheated):** RSI is above 80, or the price is more than 25% above the 50-day. Raise the trailing stop rather than selling everything.
    - **HOLD:** the trend is intact. Say the stop level to watch.
-3. **Earnings ahead:** flag positions reporting within 10 days, with their size and P/L. When the name is ALSO trend-broken (close below the 200-day and 50-day < 200-day) and oversized (roughly >20% of the account), recommend reducing before the print rather than holding through it: state the options-implied move in dollars against the position, and lay out the exit choice (full exit now / half through the print / limit-into-strength with a same-day fallback). Greg decides the print; you own the risk framing.
+3. **Earnings ahead:** flag positions reporting within 10 days, with their size and P/L. Greg decides whether to hold through.
 4. **Tax and costs (Singapore resident):** there's no capital gains tax in Singapore, so don't let tax drive sell timing. US dividends have 30% withholding. Mention this only when comparing dividend stocks.
-5. **Exit with a short call against the shares:** if a short call is covered by shares Greg is selling, buy the call back FIRST, then sell the shares. Selling the shares alone leaves the call naked — uncapped tail (−$100 per $1 above the strike per contract) plus margin tied up for a fraction of the remaining premium. Do not keep a naked short call through a correction to chase the last slice of credit. See `references/option-exits.md`.
 
 ## Output format
 
@@ -106,17 +101,7 @@ PLAN: BUY | WAIT | NO TRADE
   risks   <earnings / news / resistance>
 ```
 
-For holdings reviews, use one block per position: verdict, current P/L, stop level, and the action with a share count. When you offer alternative exits (e.g. 'Lane A/B/C'), spell each out in full — size, proceeds, P/L and risk — at the point you first name it; never make Greg ask 'what is lane B'.
-
-**Short-form messages (digests, alerts, cron output).** This is a standing preference — he will ask for it if you forget. Verdict word first (`SELL` / `TRIM` / `HOLD` / `WAIT`), then the action in one clause. Max ~8 lines and under ~700 characters. No markdown headers, no bold. Drop any name that has nothing to say rather than writing a placeholder like 'no email update'. Spell units out — write `100 shares`, never `sh`, `acct` or other shorthand he has to ask about. End with a single `Verdict:` line.
-
-A digest must cover **every name Greg holds**, whether or not the newsletter mentions it — the newsletter is the news source, not the scope. And never state an earnings date that was not verified this run: write `no near-term earnings flag` instead of guessing one. A plausible-but-wrong date is worse than silence because it looks checked.
-
-**Every dollar figure must reconcile with the arithmetic you print beside it.** An option close cost is `(ask of the leg you buy − bid of the leg you sell) × 100`; quote the same computation you show. Never publish a round-looking number that contradicts the spread math — it destroys trust in the whole message faster than a wrong verdict does.
-
-Local terminal Greg runs himself (`broker.py`, SIM default, guards, staged-ticket approval flow, OpenD unlock): `references/local-terminal.md`. When he says "trade", stage a ticket with `propose.py` there; he approves with `yes` in the terminal.
-
-Deeper workflows: `references/opend-install-linux.md` for installing OpenD and the SDK on Ubuntu, `references/linux-cli-opend.md` for running command-line OpenD headless (login, restart cost) and for SG holdings (no SG quotes via API, board lots, SG sell/cancel, dividends), `references/portfolio-review.md` for a full 'check my portfolio' pass (tool order, exposure read, SG-position handling, VIX fallback), `references/option-exits.md` for covered-vs-naked short calls plus margin and payoff math, and `references/paper-execution.md` for rehearsing an order on the paper account (the `sim_*` tools, the hard-lock design, and the verify-before-you-claim sequence), `references/skill-repo-sync.md` for checking/committing/pushing the trading skills to Greg's GitHub repo, `references/alerts-and-reminders.md` for Moomoo price alerts via the SDK (set/list/delete) and one-shot cron reminders, and `references/live-execution-relay.md` for sending and cancelling real orders through the approval broker (unlock scope, combo limits, cancel semantics, and trigger-based position reminders).
+For holdings reviews, use one block per position: verdict, current P/L, stop level, and the action with a share count.
 
 ## Don'ts
 

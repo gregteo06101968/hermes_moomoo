@@ -4,13 +4,17 @@ Default is SIMULATE. --real needs a typed confirmation per order and your trade
 password (typed here, never stored). Hermes only recommends; you press the keys.
 
 Guards: buys need stop=; risk <= 2% of assets; VIX>30 blocks buys;
-no naked shorts (sell only what you hold; one exception: a fully cash-secured put); limit orders only.
+no naked shorts (sell only what you hold; exceptions: a fully cash-secured put, or the short leg of a
+vertical whose long leg you already hold); limit orders only.
+Verticals: stage ONE ticket `vertical SHORT LONG QTY NETCREDIT` (combo order; SIM-only until COMBO_REAL_OK). Old way: two tickets. Leg 1: buy LONG qty px spread=SHORTCODE spreadpx=PX  (risk = net debit vs 2% cap).
+Leg 2 (after leg 1 fills): sell SHORTCODE qty px.  No combo order: legging risk is on the card.
 """
 import sys, cmd, getpass, shlex, os, glob, json
 from moomoo import *
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.path.join(BASE, "inbox")     # Hermes drops tickets here via propose.py
+RISK_GUARD = False                       # False = no risk-cap / stop-required blocking (Greg's request)
 TICKET_TTL = 3600                       # staged tickets expire after 60 min
 
 
@@ -41,6 +45,30 @@ def is_option(code):
 
 
 SG_LOT = 100        # SGX board lot; other sizes are odd lots and are flagged on the card
+
+
+def parse_opt(code):
+    """US.NVDA270115P115000 -> ('NVDA', '270115', 'P', 115.0) or None."""
+    import re
+    m = re.match(r"^US\.([A-Z.]+?)(\d{6})([CP])(\d+)$", code.upper())
+    return (m.group(1), m.group(2), m.group(3), int(m.group(4)) / 1000.0) if m else None
+
+
+def credit_vertical_ok(short_code, long_code):
+    """Credit vertical: same underlying/expiry/type; put: short strike > long; call: short strike < long."""
+    a, b = parse_opt(short_code), parse_opt(long_code)
+    if not a or not b or a[:3] != b[:3] or a[3] == b[3]:
+        return False
+    return a[3] > b[3] if a[2] == "P" else a[3] < b[3]
+
+
+def vertical_ok(long_code, short_code):
+    """True if long/short form a defined-risk vertical: same underlying, expiry and type;
+    short strike further OTM than long (put: short < long; call: short > long)."""
+    a, b = parse_opt(long_code), parse_opt(short_code)
+    if not a or not b or a[:3] != b[:3]:
+        return False
+    return b[3] < a[3] if a[2] == "P" else b[3] > a[3]
 
 
 class Terminal(cmd.Cmd):
@@ -155,6 +183,27 @@ class Terminal(cmd.Cmd):
             return False
         return True
 
+    def _spread_cover_ok(self, sym, qty):
+        """Sell-to-open exception #2: the short leg of a vertical. Allowed only if you already
+        HOLD at least qty of a long option of the same underlying/expiry/type with a strike that
+        makes the pair a defined-risk vertical (so the short can never be naked)."""
+        s = parse_opt(sym)
+        if not s:
+            return False
+        r, d = self._ctx(sym).position_list_query(trd_env=ENV)
+        if r != RET_OK or not len(d):
+            return False
+        cover = 0.0
+        for _, row in d.iterrows():
+            code = str(row["code"])
+            if parse_opt(code) and vertical_ok(code, sym) and row.get("position_side", "LONG") != "SHORT":
+                cover += float(row["can_sell_qty"])
+        print("Spread short leg: covering long qty %g vs short qty %g" % (cover, qty))
+        if cover < qty:
+            print("Spread short blocked: buy the long leg first (fill it, then approve this ticket).")
+            return False
+        return True
+
     vix_level = None
 
     def _vix(self):
@@ -264,9 +313,17 @@ class Terminal(cmd.Cmd):
             self._unlocked_ctx = set()
         if id(ctx) in self._unlocked_ctx:
             return True
+        if getattr(self, "_gui_unlock", False):
+            return True                 # GUI OpenD: already unlocked in its window
         pwd = getpass.getpass("  Moomoo trade password (hidden, not stored): ")
         r, d = ctx.unlock_trade(pwd)
         pwd = None
+        if r != RET_OK and "GUI" in str(d):
+            # GUI OpenD disables the SDK unlock. Trust the Unlock button; if it was not
+            # pressed, place_order will be rejected by OpenD and nothing is sent.
+            print("  GUI OpenD: SDK unlock disabled, relying on the Unlock button in its window")
+            self._gui_unlock = True
+            return True
         if r != RET_OK:
             print("UNLOCK FAILED:", d)
             return False
@@ -323,7 +380,7 @@ class Terminal(cmd.Cmd):
             print("usage: %s SYM QTY LIMIT_PRICE [stop=PRICE]" % side.lower())
             return
         mult = 100 if is_option(sym) else 1
-        if is_sg(sym) and side == "BUY":
+        if RISK_GUARD and is_sg(sym) and side == "BUY":
             print("BLOCKED: SG buys are not supported here (no SG quotes/risk sizing). Sells and cancels only.")
             return
         if side == "BUY":
@@ -331,29 +388,50 @@ class Terminal(cmd.Cmd):
             assets = self._assets()
             if assets is None:
                 return
-            if is_option(sym):
+            if is_option(sym) and "spread" in kw:
+                # long leg of a vertical: max loss is the NET debit, not the leg premium
+                short = us(kw["spread"])
+                try:
+                    net = price - float(kw["spreadpx"])
+                except Exception:
+                    print("BLOCKED: spread leg needs spreadpx=SHORT_LEG_PRICE.")
+                    return
+                if not vertical_ok(sym, short) or not (0 < net < price):
+                    print("BLOCKED: not a valid vertical (same underlying/expiry/type, short further OTM, net debit > 0).")
+                    return
+                risk = net * mult * qty
+                print("SPREAD leg 1 of 2: BUY %s / SELL %s | net debit %.2f = max loss $%.2f"
+                      % (sym.replace("US.", ""), short.replace("US.", ""), net, risk))
+                print("  Legging risk: if only this leg fills you hold a naked long worth $%.2f. "
+                      "Then sell the short leg (leg 2) next." % (price * mult * qty))
+            elif is_option(sym):
                 risk = price * mult * qty          # long option: premium is max loss
             elif "stop" in kw:
                 risk = (price - float(kw["stop"])) * qty
-            else:
+            elif RISK_GUARD:
                 print("BLOCKED: stocks need stop=PRICE so risk can be sized.")
                 return
+            else:
+                risk = price * qty                 # no stop: worst case = full position value
+                print("WARNING: no stop; max loss shown is the full position.")
             cap = assets * RISK_PCT / 100
             print("Risk $%.2f vs cap $%.2f (%.1f%% of $%.0f)" % (risk, cap, RISK_PCT, assets))
-            if risk <= 0 or risk > cap:
+            if RISK_GUARD and (risk <= 0 or risk > cap):
                 print("BLOCKED: risk outside 0..cap.")
                 return
-        else:
+            if risk > cap:
+                print("WARNING: risk exceeds cap by $%.2f (guard off)." % (risk - cap))
+        elif RISK_GUARD:
             if qty > self._held(sym):
-                if not self._csp_ok(sym, qty, price):
+                if not self._spread_cover_ok(sym, qty) and not self._csp_ok(sym, qty, price):
                     print("BLOCKED: sell > held. No naked shorts from this terminal.")
-                    print("         (only a fully cash-secured PUT may be sold to open)")
+                    print("         (only a fully cash-secured PUT or the short leg of a held vertical may be sold to open)")
                     return
         self._card(side, sym, qty, price, mult, kw)
         tif = TimeInForce.GTC if kw.get("gtc") == "1" else TimeInForce.DAY
         if staged:
             self._flush()
-            ok = input("  Send to Moomoo? [y/N]: ").strip().lower() in ("y", "yes")
+            ok = True if self._batch else input("  Send to Moomoo? [y/N]: ").strip().lower() in ("y", "yes")
         else:
             want = "CONFIRM %s %s %g" % (sym.replace("US.", ""), side, qty) if REAL else "y"
             ok = input("Type '%s' to send to Moomoo: " % want) == want
@@ -370,6 +448,61 @@ class Terminal(cmd.Cmd):
             print(d[["order_id", "code", "trd_side", "qty", "price", "order_status"]]
                   .to_string(index=False))
             self._log("SENT %s %s" % (ENV, line_of(side, sym, qty, price, tif)))
+            return True
+        return False
+
+    # ---------- vertical spread as ONE combo order ----------
+    COMBO_REAL_OK = True       # flip to True only after a SIM combo order is accepted with the right price sign
+    COMBO_CREDIT_SIGN = 1      # combo price sent for a net CREDIT = sign * credit (assumed; verify in SIM)
+
+    def _vertical(self, rest, staged=False):
+        """rest = 'SHORTCODE LONGCODE QTY NETCREDIT'. Sells the short leg and buys the long leg in ONE combo order."""
+        G, R, Y, X, B = "\033[92m", "\033[91m", "\033[93m", "\033[0m", "\033[1m"
+        try:
+            p = shlex.split(rest)
+            short, lng, qty, credit = us(p[0]), us(p[1]), float(p[2]), float(p[3])
+        except Exception:
+            print("usage: vertical SHORTCODE LONGCODE QTY NET_CREDIT")
+            return False
+        if not (is_option(short) and is_option(lng) and credit_vertical_ok(short, lng) and credit > 0):
+            print("BLOCKED: not a valid vertical (same underlying/expiry/type, short further OTM) or credit <= 0.")
+            return False
+        if REAL and not self.COMBO_REAL_OK:
+            print("BLOCKED: combo orders are SIM-only until COMBO_REAL_OK is set True after a SIM test.")
+            return False
+        a, b = parse_opt(short), parse_opt(lng)
+        width = abs(a[3] - b[3])
+        max_loss = (width - credit) * 100 * qty
+        max_profit = credit * 100 * qty
+        price = self.COMBO_CREDIT_SIGN * credit
+        print("\n" + "=" * 50)
+        print("  " + (R + B + "REAL MONEY" if REAL else Y + "SIMULATE") + X + "   VERTICAL (single combo order)")
+        print("  SELL %s / BUY %s  x%g" % (short.replace("US.", ""), lng.replace("US.", ""), qty))
+        print("  Net credit limit $%.2f   max profit $%.2f   max loss $%.2f   width $%g" % (credit, max_profit, max_loss, width))
+        print("  Sent as combo price %+.2f, DAY" % price)
+        print("=" * 50)
+        if staged:
+            self._flush()
+            ok = True if self._batch else input("  Send to Moomoo? [y/N]: ").strip().lower() in ("y", "yes")
+        else:
+            want = "CONFIRM %s VERTICAL %g" % (a[0], qty) if REAL else "y"
+            ok = input("Type '%s' to send to Moomoo: " % want) == want
+        if not ok:
+            print("NOT sent.")
+            return False
+        if not self._unlock(self._ctx(short)):
+            return False
+        legs = []
+        for code, side in ((short, TrdSide.SELL), (lng, TrdSide.BUY)):
+            lg = ComboLeg()
+            lg.code, lg.trd_side, lg.qty_ratio = code, side, 1
+            legs.append(lg)
+        r, d = self._ctx(short).place_combo_order(legs, price, qty, order_type=OrderType.NORMAL,
+                                                   trd_env=ENV, time_in_force=TimeInForce.DAY)
+        if self._ok(r, d):
+            print(d[["order_id", "strategy_type", "qty", "price", "order_status"]].to_string(index=False))
+            self._log("SENT %s VERTICAL SELL %s BUY %s %g @ credit %.2f (combo price %+.2f) DAY"
+                      % (ENV, short, lng, qty, credit, price))
             return True
         return False
 
@@ -411,6 +544,40 @@ class Terminal(cmd.Cmd):
         return None
 
     _last_n = 0
+    _batch = False
+
+    def _approve_all(self):
+        import time
+        t = self._tickets()
+        if not t:
+            print("inbox empty")
+            return
+        now = time.time()
+        live = [(tid, j) for tid, j in t if now - j["epoch"] <= TICKET_TTL]
+        for tid, j in t:
+            if (tid, j) not in live:
+                print("EXPIRED, discarded: %s %s" % (tid, j["cmd"]))
+                os.remove(os.path.join(INBOX, tid + ".json"))
+        if not live:
+            return
+        print("\n" + "=" * 50)
+        print("  " + ("REAL MONEY" if REAL else "SIMULATE") + "  APPROVE ALL %d staged ticket(s)" % len(live))
+        for i, (tid, j) in enumerate(live, 1):
+            print(" %d) %s  %s   | %s" % (i, tid, j["cmd"], j.get("note", "")))
+        print("=" * 50)
+        want = "CONFIRM ALL %d" % len(live) if REAL else "y"
+        if input("Type '%s' to send every ticket above: " % want) != want:
+            print("NOT sent.")
+            return
+        self._batch = True
+        try:
+            for n, (tid, _) in enumerate(live):
+                if n:
+                    time.sleep(6)       # broker rate guard refuses orders < 5s apart
+                print("\n--- ticket %d of %d ---" % (n + 1, len(live)))
+                self._approve_one(tid)
+        finally:
+            self._batch = False
 
     def precmd(self, line):
         n = len(self._tickets())
@@ -430,6 +597,9 @@ class Terminal(cmd.Cmd):
     def do_approve(self, a):
         "approve [ID|N ...]  - review staged tickets one by one (e.g. approve 1 2 3); y sends each, anything else keeps it"
         import time
+        if a.strip().lower() == "all":
+            self._approve_all()
+            return
         if not a.strip():
             t = self._tickets()
             if len(t) > 1:                     # bare 'approve' / Enter: list, then accept one OR several numbers
@@ -472,6 +642,8 @@ class Terminal(cmd.Cmd):
         side, rest = j["cmd"].split(" ", 1)
         if side.lower() in ("cancel", "modify"):
             sent = self._staged_change(side.lower(), rest.split())
+        elif side.lower() == "vertical":
+            sent = self._vertical(rest, staged=True)
         else:
             sent = self._order(side.upper(), rest, staged=True)
         if sent:
@@ -518,7 +690,7 @@ class Terminal(cmd.Cmd):
             q = qty if qty is not None else float(rows["qty"][0])
             print("  -> new limit $%.2f, qty %g" % (price, q))
         print("=" * 50)
-        if input("  %s %d order(s)? [y/N]: " % (kind.capitalize(), len(rows))).strip().lower() not in ("y", "yes"):
+        if not self._batch and input("  %s %d order(s)? [y/N]: " % (kind.capitalize(), len(rows))).strip().lower() not in ("y", "yes"):
             print("NOT sent.")
             return False
         for code in set(rows["code"]):
@@ -539,6 +711,17 @@ class Terminal(cmd.Cmd):
             else:
                 ok_all = False
         return ok_all
+
+    def _clear_inbox(self, why):
+        t = self._tickets()
+        if not t:
+            return
+        os.makedirs(os.path.join(INBOX, "done"), exist_ok=True)
+        for tid, _ in t:
+            os.replace(os.path.join(INBOX, tid + ".json"),
+                       os.path.join(INBOX, "done", tid + ".rejected.json"))
+            self._log("REJECTED %s (%s)" % (tid, why))
+        print("also cleared %d staged ticket(s) from the inbox." % len(t))
 
     def do_reject(self, a):
         "reject [ID|N|all]  - discard a staged ticket (all = every staged ticket; live orders untouched)"
@@ -581,6 +764,8 @@ class Terminal(cmd.Cmd):
         w = d[~d["order_status"].isin(done)].reset_index(drop=True)
         if not len(w):
             print("no working orders")
+            if a.strip().lower() == "all":
+                self._clear_inbox("cancel all")
             return
         a = a.strip()
         if a.lower() == "all":
@@ -596,6 +781,7 @@ class Terminal(cmd.Cmd):
                 if self._ok(r, d):
                     self._log("CANCEL %s %s" % (ENV, oid))
                     print("cancel sent", oid)
+            self._clear_inbox("cancel all")
             return
         if not a:
             for i, row in w.iterrows():

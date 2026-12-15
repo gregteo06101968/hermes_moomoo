@@ -1,7 +1,7 @@
 ---
 name: bearish-hedge
 description: Protect the portfolio and profit from falling markets using live Moomoo data — SPY/QQQ put hedges sized to beta-weighted delta, collars, bear put debit spreads, bear call spreads, and trimming/raising cash. Use when the market is in correction or bear regime, VIX is high, Greg asks how to hedge, protect gains, short the market, or what to do in a sell-off.
-version: 1.0.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [trading, options, hedging, bearish, puts, moomoo]
@@ -47,22 +47,28 @@ In a falling market the job is to **keep losses small first and profit second**.
 2. `get_portfolio_risk()`. Read `beta_weighted_spy_shares` and `hedge_table`.
    - If `beta_weighted_spy_shares` ≤ 0, the portfolio is already net short or flat. **No hedge needed.** Say so.
    - Note `beta_assumed_1_for`. Those betas are estimates.
+   - If the call errors on quote permissions for a non-US holding (e.g. SG stocks), say so and size from `get_positions` manually: US share/option deltas × price, ignoring the SGD holding.
 3. **Decide the hedge %** from the regime row in the rules table. Lean to the high end if `breadth` is "narrow", or if VIX is rising from below 20.
-4. **Choose the instrument:**
+4. **Check the price of protection:** `get_option_context(["SPY"])`. IV rank < 30 means puts are cheap, so buy outright puts. IV rank ≥ 50 means use put spreads, even if VIX is under 20.
+5. **Choose the instrument:**
    - **VIX < 20: SPY puts, delta 0.30–0.40, 60–120 DTE.** Cheap protection.
    - **VIX ≥ 20: SPY put debit spread.** Run `scan_debit_spreads(["SPY"], "BEAR_PUT", dte_min=60, dte_max=120, width=20)`. It covers a 5–10% drop for a fraction of the cost.
    - Use the `hedge_table` counts. For a spread, count contracts using the spread's `net_delta` × 100 per spread.
-5. **Check the budget.** Total premium must be ≤ 2% of account per quarter. If over, step down the hedge % and say what's left unprotected.
-6. **Present** with the hedge output format below. Show the protection: if SPY falls 10%, the portfolio loses about $X unhedged versus about $Y hedged. Use beta-weighted $ delta × −10% for the unhedged figure, and offset it with the hedge's value at that move. For spreads, cap the payoff at max profit.
+6. **Check the budget.** Total premium must be ≤ 2% of account per quarter. If over, step down the hedge % and say what's left unprotected.
+7. **Present** with the hedge output format below. Show the protection: if SPY falls 10%, the portfolio loses about $X unhedged versus about $Y hedged. Use beta-weighted $ delta × −10% for the unhedged figure, and offset it with the hedge's value at that move. For spreads, cap the payoff at max profit.
 
 ## Procedure: collar a holding
 
 Use this for a stock Greg wants to keep through a drawdown, especially one with big gains.
 
+**Lot-size check first:** options are 100-share lots. With < 100 shares a collar is impossible (the short call would be naked), and one put contract over-hedges. Offer a bear put spread sized by net delta × 100 vs shares held, or a trim. Say which hedge ratio results (net delta × 100 ÷ shares). When Greg asks which is less risky between a put and a put spread: spread = lower debit and max loss but protection ends at the short strike and it carries assignment/margin; put = better protection, higher premium and theta.
+
+**Small-lot recipe (<100 shares, real ~$11k account):** the broker blocks long-option premium (or net debit on a spread) above 2% of assets (~$220), so an outright put on a $100+ stock is unstageable. Pull `get_technicals`, `get_option_context` (IV rank, `next_earnings`), `get_option_expirations`, then `get_option_chain(expiry in 60-120 DTE, PUT)`. Pick the highest long strike whose spread debit (long ask − short bid) is ≤ ~$2.20/share with the short strike ~20 below; state honestly that protection starts far OTM (name the % gap and the unhedged slice) and offer a trim as the cleaner fix for concentration. Re-fetch both legs with `get_option_quotes(option_codes=[...])`, set limits near mid (long ≈ ask−0.01, short ≈ mid), check `get_market_state` (overnight/closed means DAY tickets will not fill), then stage per `sim-broker-terminal` (two tickets: long leg with `spread=`/`spreadpx=`, then short leg; approve long first). If `next_earnings` is null, say so and pick an expiry before the usual report month.
+
 1. Need 100+ shares. Call `get_technicals(symbol)` and `get_option_expirations(symbol)`.
 2. **Buy a put** about 5–10% below spot, 60–120 DTE. Use `get_option_chain(..., option_type="PUT")`.
 3. **Sell a call** about 5–10% above spot, same expiry, to fund the put. Aim for **zero or near-zero net cost.**
-4. Show the net cost or credit, the floor (put strike − net cost), the cap (call strike), and the dividend or ex-div date (risk of the short call being assigned early).
+4. Show the net cost or credit, the floor (put strike − net cost) and the cap (call strike). Use `get_option_context` for `dividend.next_ex_date`: a short call that's ITM before the ex-dividend date can be assigned early.
 5. **Warn:** the upside is capped. If the stock rips past the call strike, Greg must roll or let the shares go.
 
 ## Procedure: profit from the drop
@@ -104,6 +110,10 @@ Verdict: <one line>
 ```
 
 For bear put spreads and collars, use the same layout as the other skills: entry, debit or credit, max loss, max profit, breakeven, size, exits.
+
+## Note: semi-bearish structures (from Options With Davis crash video, unverified)
+
+He diversifies across bullish, neutral and "semi-bearish" trades, and uses put ratio spreads and put broken wing butterflies, which profit if the market drifts down to the short strike. The put broken wing butterfly is defined-risk. A put ratio spread has an uncovered short put, so it breaks the defined-risk rule. We don't scan or recommend either. Use bear put debit spreads or bear call spreads.
 
 ## Don'ts
 
