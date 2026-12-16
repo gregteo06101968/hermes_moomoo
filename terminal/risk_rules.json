@@ -1,0 +1,7 @@
+{
+  "_note": "Single source of truth for the terminal's hard limits, in % of total assets. The stock-trade and long-call-entry skills cite these values. Restart broker.sh after editing.",
+  "stock_risk_pct": 10.0,
+  "option_premium_pct": 10.0,
+  "csp_max_loss_pct": 10.0,
+  "vix_max": 30.0
+}

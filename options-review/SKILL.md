@@ -24,6 +24,20 @@ Most options P/L is decided by **management**: taking profits on time, rolling b
 - **Roll for a net credit, or close.** Never roll for a debit to "save" a short premium trade.
 - Present the **most urgent first**: ITM or assignment risk, then stops, then earnings, then time exits, then profit takes.
 
+## Mindset rules (Options With Davis winning-mindset training; unverified claims, behavioural only)
+
+The four strategy skills point here. Apply them to every ticket and every review.
+
+- **Risk first:** state max loss in dollars and ask "can Greg accept it?" If not, shrink size until yes.
+- **Losses are expected:** max losses and losing streaks happen. Size so a 4-loss streak is survivable. A streak is not proof the strategy is broken.
+- **Judge on ~100 trades,** not one. Report a single win or loss flatly, with no celebration or alarm.
+- **Plan before entry:** exit, adjust and max-loss levels are written on the ticket. After entry, only execute the plan.
+- **At a planned level, say so plainly** and recommend the planned action. Never suggest waiting for it to come back.
+- **Deviation:** if a ticket changes its plan after entry, flag it as a deviation and ask why.
+- **No market predictions.** Describe up, sideways and down scenarios and what the plan does in each.
+- **After a max loss,** suggest stepping away for the day. Never size up to recover.
+- **Be honest** about what could have been done better.
+
 ## Procedure
 
 1. **Context:**
@@ -41,7 +55,13 @@ Most options P/L is decided by **management**: taking profits on time, rolling b
    - Vertical spread: `find_rolls(short_code, long_code)`
    - Use `roll_credit_mid` and `roll_credit_natural`, and only propose rolls with `roll_credit_mid` ≥ 0. Where a roll exists, also show the cost to close (`current.cost_to_close_mid` / `cost_to_close_natural`) so Greg can compare.
 5. **Check exposure for the whole book.** If account tools are enabled, run `get_portfolio_risk()`: total beta-weighted delta and net theta. Flag it if the book is heavily concentrated or the net delta is larger than Greg can accept losing on a 10% drop. The regime label is context only and does not gate.
-6. **Earnings sweep:** any strategy flagged `EARNINGS ... before short expiry` should be closed or rolled past the date before the report, unless Greg chooses to hold.
+6. **Mindset check per strategy** (using the rules above):
+   - Is the position at a planned level (50% TP, 21 DTE, 2x stop, 0.35 defend, -40% long call stop)? If yes, say so and give the planned action, with no "let it ride" option.
+   - Does the live position differ from its original ticket (moved stop, added size, rolled for a debit, widened)? Flag it as a **deviation** and ask Greg why.
+   - Is max loss in dollars still acceptable at today's size? Is total allocation within 50%?
+   - Any max loss closed today? Suggest stepping away for the day, with no new trades to recover.
+   - Is the closed-trade count near ~100 for a strategy? If so, offer a stats check (win rate, average win vs average loss). Under that, don't judge the strategy on a few results.
+7. **Earnings sweep:** any strategy flagged `EARNINGS ... before short expiry` should be closed or rolled past the date before the report, unless Greg chooses to hold.
 
 ## Output format
 
@@ -65,4 +85,5 @@ Keep each action to one line Greg can act on. For a roll, give both legs' codes.
 
 - Don't recommend closing a winner early just because it's green, unless a rule says so.
 - Don't suggest new trades in this review. That's for the entry skills.
+- Don't celebrate or alarm over a single result, and don't suggest waiting for a position at its planned level to recover.
 - Don't hide a naked short call or a PMCC RISK flag. Put it at the top.
