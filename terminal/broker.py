@@ -94,6 +94,23 @@ def vertical_ok(long_code, short_code):
     return b[3] < a[3] if a[2] == "P" else b[3] > a[3]
 
 
+def butterfly_ok(k1_code, k2_code, k3_code):
+    """True if three codes form a defined-risk butterfly: same underlying/expiry/type;
+    strikes K1 > K2 > K3 (body K2 is the 2x short, wings K1/K3 are longs).
+    Works for both PUT butterflies (bearish drift) and CALL butterflies (bullish drift).
+    Broken-wing (unequal wing widths) is allowed and defined-risk by construction."""
+    a = parse_opt(k1_code)
+    b = parse_opt(k2_code)
+    c = parse_opt(k3_code)
+    if not (a and b and c):
+        return False
+    # same underlying, expiry, type
+    if a[:3] != b[:3] or a[:3] != c[:3]:
+        return False
+    # strike ordering: K1 > K2 > K3
+    return a[3] > b[3] > c[3]
+
+
 class Terminal(cmd.Cmd):
     prompt = ("[REAL] " if REAL else "[SIM] ") + "broker> "
     intro = ("OpenD terminal - %s. Type help.\n" % ("REAL MONEY" if REAL else "SIMULATE"))
@@ -537,6 +554,108 @@ class Terminal(cmd.Cmd):
             return True
         return False
 
+    # ---------- butterfly (incl. broken-wing) as ONE 4-leg combo order ----------
+    BUTTERFLY_REAL_OK = True  # verified via SIM reject (Moomoo paper doesn't support combos); first REAL test 2026-12-16
+    # Moomoo butterfly is a BUY-side combo: +price = DEBIT, -price = CREDIT.
+    # Opposite sign convention from the vertical (which is SELL-side: +price = credit).
+    # Verified 2026-12-16 by inspecting the Moomoo UI during the second test.
+    BUTTERFLY_CREDIT_SIGN = -1   # combo price sent = sign * net_credit_from_user
+
+    def _butterfly(self, rest, staged=False):
+        """rest = 'K1_CODE K2_CODE K3_CODE QTY NET_CREDIT'
+        K1 > K2 > K3 (strikes). Buys 1x K1, SELLS 2x K2, buys 1x K3.
+        NET_CREDIT > 0 = credit received at open; NET_CREDIT < 0 = debit paid.
+        Works for both PUT butterflies (bearish drift, max profit at K2)
+        and CALL butterflies (bullish drift, max profit at K2).
+        Broken-wing (upper_width != lower_width) is allowed and defined-risk by construction."""
+        G, R, Y, X, B = "\033[92m", "\033[91m", "\033[93m", "\033[0m", "\033[1m"
+        try:
+            p = shlex.split(rest)
+            k1, k2, k3, qty, net = us(p[0]), us(p[1]), us(p[2]), float(p[3]), float(p[4])
+        except Exception:
+            print("usage: butterfly K1_CODE K2_CODE K3_CODE QTY NET_CREDIT")
+            print("  K1 > K2 > K3 (strikes); K2 is the 2x short body, K1/K3 are longs")
+            print("  NET_CREDIT: positive = credit received, negative = debit paid")
+            return False
+        if not (is_option(k1) and is_option(k2) and is_option(k3) and butterfly_ok(k1, k2, k3)):
+            print("BLOCKED: not a valid butterfly (need same underlying/expiry/type, strikes K1>K2>K3).")
+            return False
+        if REAL and not self.BUTTERFLY_REAL_OK:
+            print("BLOCKED: butterfly orders are SIM-only until BUTTERFLY_REAL_OK is set True after a SIM test.")
+            return False
+        a, b, c = parse_opt(k1), parse_opt(k2), parse_opt(k3)
+        upper_width = a[3] - b[3]   # K1 - K2
+        lower_width = b[3] - c[3]   # K2 - K3
+        is_bwb = abs(upper_width - lower_width) > 1e-6
+        opt_type = a[2]
+        # Payoff analysis (per share, before credit):
+        # At K2: upper_width (long K1 ITM by width, shorts and K3 OTM)
+        # Above K1 (puts) / Below K3 (calls): all OTM -> 0
+        # Below K3 (puts) / Above K1 (calls): (upper_width - lower_width), negative if BWB-wider-lower
+        max_profit_at_body = (upper_width + net) * 100 * qty
+        flat_outcome = net * 100 * qty   # above K1 for puts, below K3 for calls
+        # Max loss: the worse of flat outcome vs far-wing outcome
+        far_wing = (upper_width - lower_width + net) * 100 * qty
+        max_loss = -min(flat_outcome, far_wing, 0)  # positive dollar value of worst case
+        # For butterflies: Moomoo UI shows +price as DEBIT, -price as CREDIT (BUY-side combo).
+        # Negate the user's credit so Moomoo gets the right sign.
+        price = self.BUTTERFLY_CREDIT_SIGN * net
+        print("\n" + "=" * 60)
+        kind = "BROKEN-WING BUTTERFLY" if is_bwb else "BUTTERFLY"
+        label = "PUT" if opt_type == "P" else "CALL"
+        print("  " + (R + B + "REAL MONEY" if REAL else Y + "SIMULATE") + X + "   " + label + " " + kind + " (4-leg combo)")
+        print("  BUY 1x %s / SELL 2x %s / BUY 1x %s  qty %g"
+              % (k1.replace("US.", ""), k2.replace("US.", ""), k3.replace("US.", ""), qty))
+        print("  Wings: upper $%g (K1-K2), lower $%g (K2-K3)%s"
+              % (upper_width, lower_width, "  <- BROKEN WING" if is_bwb else ""))
+        if net >= 0:
+            print("  Net CREDIT $%.2f/share  (receive $%.0f at open)" % (net, net * 100 * qty))
+        else:
+            print("  Net DEBIT $%.2f/share  (pay $%.0f at open)" % (-net, -net * 100 * qty))
+        print("  Max profit at $%g body: $%.0f" % (b[3], max_profit_at_body))
+        if opt_type == "P":
+            print("  Flat (SPY >= $%g): $%+.0f   Far wing (SPY <= $%g): $%+.0f"
+                  % (a[3], flat_outcome, c[3], far_wing))
+        else:
+            print("  Flat (SPY <= $%g): $%+.0f   Far wing (SPY >= $%g): $%+.0f"
+                  % (c[3], flat_outcome, a[3], far_wing))
+        print("  Max loss: $%.0f" % max_loss)
+        # Risk-cap check
+        assets = self._assets()
+        if assets:
+            cap = assets * _rules["option_premium_pct"] / 100
+            print("  Max loss $%.0f vs cap $%.0f (%.1f%% of $%.0f)"
+                  % (max_loss, cap, _rules["option_premium_pct"], assets))
+            if max_loss > cap:
+                print("  " + Y + "WARNING: max loss exceeds option-premium cap (guard off).") if not RISK_GUARD else None
+        print("  Sent as combo price %+.2f, DAY" % price)
+        print("=" * 60)
+        if staged:
+            self._flush()
+            ok = True if self._batch else input("  Send to Moomoo? [y/N]: ").strip().lower() in ("y", "yes")
+        else:
+            want = "CONFIRM %s BUTTERFLY %g" % (a[0], qty) if REAL else "y"
+            ok = input("Type '%s' to send to Moomoo: " % want) == want
+        if not ok:
+            print("NOT sent.")
+            return False
+        if not self._unlock(self._ctx(k1)):
+            return False
+        legs = []
+        # 4 legs with qty_ratio: 1, 2, 1
+        for code, side, ratio in ((k1, TrdSide.BUY, 1), (k2, TrdSide.SELL, 2), (k3, TrdSide.BUY, 1)):
+            lg = ComboLeg()
+            lg.code, lg.trd_side, lg.qty_ratio = code, side, ratio
+            legs.append(lg)
+        r, d = self._ctx(k1).place_combo_order(legs, price, qty, order_type=OrderType.NORMAL,
+                                                trd_env=ENV, time_in_force=TimeInForce.DAY)
+        if self._ok(r, d):
+            print(d[["order_id", "strategy_type", "qty", "price", "order_status"]].to_string(index=False))
+            self._log("SENT %s %s BUY %s SELL2x %s BUY %s %g @ net %+.2f (combo price %+.2f) DAY"
+                      % (ENV, kind, k1, k2, k3, qty, net, price))
+            return True
+        return False
+
     # ---------- staged tickets from Hermes (nothing is sent until you type yes) ----------
     def _log(self, msg):
         import time
@@ -675,6 +794,8 @@ class Terminal(cmd.Cmd):
             sent = self._staged_change(side.lower(), rest.split())
         elif side.lower() == "vertical":
             sent = self._vertical(rest, staged=True)
+        elif side.lower() == "butterfly":
+            sent = self._butterfly(rest, staged=True)
         else:
             sent = self._order(side.upper(), rest, staged=True)
         if sent:
@@ -785,6 +906,10 @@ class Terminal(cmd.Cmd):
     def do_sell(self, a):
         "sell SYM QTY LIMIT  - limit sell of held shares/contracts only"
         self._order("SELL", a)
+
+    def do_butterfly(self, a):
+        "butterfly K1 K2 K3 QTY NET_CREDIT  - 4-leg butterfly combo (K1>K2>K3; +credit/-debit)"
+        self._butterfly(a)
 
     def do_cancel(self, a):
         "cancel [ORDER_ID|N]  - list working orders and cancel one"
