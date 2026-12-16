@@ -3,10 +3,13 @@
 Default is SIMULATE. --real needs a typed confirmation per order and your trade
 password (typed here, never stored). Hermes only recommends; you press the keys.
 
-Guards: buys need stop=; risk <= 2% of assets; VIX>30 blocks buys;
+Risk limits load from risk_rules.json at startup (stock_risk_pct, option_premium_pct,
+csp_max_loss_pct, vix_max). Falls back to 2% defaults if the file is missing.
+
+Guards: buys need stop=; risk cap from risk_rules.json; VIX gate (configurable);
 no naked shorts (sell only what you hold; exceptions: a fully cash-secured put, or the short leg of a
 vertical whose long leg you already hold); limit orders only.
-Verticals: stage ONE ticket `vertical SHORT LONG QTY NETCREDIT` (combo order; SIM-only until COMBO_REAL_OK). Old way: two tickets. Leg 1: buy LONG qty px spread=SHORTCODE spreadpx=PX  (risk = net debit vs 2% cap).
+Verticals: stage ONE ticket `vertical SHORT LONG QTY NETCREDIT` (combo order; SIM-only until COMBO_REAL_OK). Old way: two tickets. Leg 1: buy LONG qty px spread=SHORTCODE spreadpx=PX  (risk = net debit vs risk cap).
 Leg 2 (after leg 1 fills): sell SHORTCODE qty px.  No combo order: legging risk is on the card.
 """
 import sys, cmd, getpass, shlex, os, glob, json
@@ -25,8 +28,28 @@ def line_of(side, sym, qty, price, tif):
 HOST, PORT = "127.0.0.1", 11111
 os.system("")                       # enables ANSI colours in the Windows console
 FIRM = SecurityFirm.FUTUSG          # change if your account is another entity
-RISK_PCT = 2.0
-VIX_MAX = 30.0
+RISK_RULES_FILE = os.path.join(BASE, "risk_rules.json")
+
+
+def _load_risk_rules():
+    """Load risk limits from risk_rules.json. Falls back to defaults if missing."""
+    defaults = {"stock_risk_pct": 2.0, "option_premium_pct": 2.0, "csp_max_loss_pct": 10.0, "vix_max": 30.0}
+    try:
+        with open(RISK_RULES_FILE) as f:
+            rules = json.load(f)
+        return {
+            "stock_risk_pct": rules.get("stock_risk_pct", defaults["stock_risk_pct"]),
+            "option_premium_pct": rules.get("option_premium_pct", defaults["option_premium_pct"]),
+            "csp_max_loss_pct": rules.get("csp_max_loss_pct", defaults["csp_max_loss_pct"]),
+            "vix_max": rules.get("vix_max", defaults["vix_max"]),
+        }
+    except Exception:
+        return defaults
+
+
+_rules = _load_risk_rules()
+RISK_PCT = _rules["stock_risk_pct"]
+VIX_MAX = _rules["vix_max"]
 REAL = "--real" in sys.argv
 ENV = TrdEnv.REAL if REAL else TrdEnv.SIMULATE
 
@@ -84,6 +107,14 @@ class Terminal(cmd.Cmd):
         self.unlocked = False
         import threading
         threading.Thread(target=self._watch, daemon=True).start()
+        # --- risk rules loaded at startup ---
+        print("\n  Risk limits loaded from risk_rules.json:")
+        print("    stock risk cap      %.1f%% of assets" % RISK_PCT)
+        print("    option premium cap  %.1f%% of assets" % _rules["option_premium_pct"])
+        print("    CSP max loss        %.1f%% of assets" % _rules["csp_max_loss_pct"])
+        print("    VIX gate            %s" % ("%.1f" % VIX_MAX if VIX_MAX else "off"))
+        print("    RISK_GUARD          %s" % ("ON" if RISK_GUARD else "off"))
+        print("")
 
     # ---------- inbox watcher: alerts you, never sends ----------
     def _watch(self):
@@ -171,10 +202,10 @@ class Terminal(cmd.Cmd):
         cash, assets = float(d["cash"][0]), float(d["total_assets"][0])
         collateral = strike * 100 * qty
         risk = (strike - price) * 100 * qty
-        cap = assets * RISK_PCT / 100
+        cap = assets * _rules["csp_max_loss_pct"] / 100
         print("Cash-secured put: collateral $%s vs cash $%s; max loss $%s vs cap $%s (%.1f%% of $%.0f)"
               % (format(collateral, ",.0f"), format(cash, ",.0f"), format(risk, ",.0f"),
-                 format(cap, ",.0f"), RISK_PCT, assets))
+                 format(cap, ",.0f"), _rules["csp_max_loss_pct"], assets))
         if cash < collateral:
             print("CSP blocked: cash does not cover the collateral.")
             return False
