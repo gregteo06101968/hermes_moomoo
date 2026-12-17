@@ -500,8 +500,12 @@ class Terminal(cmd.Cmd):
         return False
 
     # ---------- vertical spread as ONE combo order ----------
-    COMBO_REAL_OK = True       # flip to True only after a SIM combo order is accepted with the right price sign
-    COMBO_CREDIT_SIGN = 1      # combo price sent for a net CREDIT = sign * credit (assumed; verify in SIM)
+    COMBO_REAL_OK = True       # VERIFIED Dec-17 via MSFT 420/400P credit spread fill at $6.50 credit
+    # Moomoo combo sign depends on first-leg direction:
+    #   Vertical (first leg = SELL short): SELL-side combo, +price = CREDIT received
+    #   Butterfly (first leg = BUY K1 long): BUY-side combo, -price = CREDIT received
+    # So verticals keep +1, butterflies use -1 (see BUTTERFLY_CREDIT_SIGN below).
+    COMBO_CREDIT_SIGN = +1     # verticals: positive price = credit received
 
     def _vertical(self, rest, staged=False):
         """rest = 'SHORTCODE LONGCODE QTY NETCREDIT'. Sells the short leg and buys the long leg in ONE combo order."""
