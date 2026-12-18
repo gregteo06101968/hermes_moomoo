@@ -1,0 +1,19 @@
+# Davis 15-min daily routine watchlist
+# One ticker per line, # = comment
+# Scanner reads this file at runtime, so edit freely
+
+MSFT
+NVDA
+GOOGL
+META
+AMZN
+AAPL
+TSLA
+AMD
+NFLX
+AVGO
+ORCL
+PLTR
+SPY
+QQQ
+IWM
